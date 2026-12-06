@@ -1,0 +1,153 @@
+DONUT MANAGER 2.7 — GITHUB + UBUNTU VPS SETUP
+============================================
+This guide assumes the new ZIP is in your phone's Downloads and you already
+have an authorized AWS Ubuntu VPS with SSH access. New repository name chosen
+for this guide: NotIND/donut-manager-v27. It keeps the old repository intact.
+If you use another name, change all repository URLs below accordingly.
+Only use bots on servers that permit automated clients.
+
+1. ON TERMUX: Install GitHub tools and connect to GitHub.
+
+pkg update && pkg install -y git gh unzip
+termux-setup-storage
+gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
+
+If gh is already authenticated, skip login and verify: gh auth status
+If Git asks for author identity, configure your own name and GitHub no-reply
+email from https://github.com/settings/emails. Avoid publishing your real email.
+
+2. ON TERMUX: Extract into a separate, clean directory and publish source.
+
+cd ~ && WORK=$(mktemp -d) && unzip -q ~/storage/downloads/Donut_Manager_2.7_Java_Bedrock.zip -d "$WORK" && cd "$WORK" && git init -b main && git add -A && git status --short
+
+Inspect the staged files: only application source and documentation should be
+present. Do not publish data/, .runtime/, node_modules/, credentials or backups.
+
+git commit -m "Donut Manager 2.7" && gh repo create NotIND/donut-manager-v27 --public --source=. --remote=origin --push
+
+The repository must not already exist. If it does, choose a new name and use
+that URL in all subsequent commands. Public is for source only; the ZIP
+contains no private account data. A private repo requires authorized Git access
+on the VPS. Verify the GitHub page before proceeding.
+
+3. ON TERMUX: SSH to the VPS.
+
+ssh -i ~/.ssh/vps_key ubuntu@3.27.220.144
+
+Use your current AWS-assigned public IP if it changed. Do not use a VPN exit IP.
+All following deployment commands run INSIDE the VPS SSH session.
+
+4. ON VPS: Stop and privately rename the previous installation.
+
+sudo systemctl disable --now donut-manager 2>/dev/null || true
+if command -v pm2 >/dev/null; then pm2 delete donut-manager 2>/dev/null || true; pm2 save --force; fi
+cd ~
+umask 077
+OLD="$HOME/donut-manager-old-$(date +%Y%m%d-%H%M%S)"
+if [ -d "$HOME/donut-manager" ]; then mv "$HOME/donut-manager" "$OLD"; chmod 700 "$OLD"; fi
+sudo ss -lntp 'sport = :3000'
+
+If port 3000 still has a listener, identify and stop the confirmed old manager
+before continuing. The old folder is a private backup, not a public upload.
+Restore private data in the next step if you want to keep existing accounts. Your existing VPN, SSH
+keys and other services are not changed.
+
+5. ON VPS: Install dependencies and clone the new repository.
+
+sudo apt-get update && sudo apt-get install -y git curl ca-certificates openssl xz-utils coreutils
+cd ~ && git clone https://github.com/NotIND/donut-manager-v27.git donut-manager
+if [ -d "$OLD/data" ]; then cp -a "$OLD/data" "$HOME/donut-manager/"; fi
+cd ~/donut-manager && PORT=3000 PUBLIC_IP=3.27.220.144 bash start.sh --public
+
+Use your actual AWS IP above. This installs the pinned dependencies, applies
+the guarded compatibility patch, starts the dashboard and prints the TLS
+fingerprint. Stop if installation reports an error; do not force the patch.
+Check the dashboard in a browser: https://3.27.220.144:3000
+Keep the AWS security group's TCP 3000 source restricted to your trusted
+client IP. Do not expose the local unauthenticated mode publicly.
+Verify the self-signed certificate fingerprint through trusted SSH before
+entering credentials. Alternatively, use a private SSH tunnel and local mode.
+
+6. ON VPS: Press Ctrl+C in the foreground manager terminal, then install systemd.
+
+cd ~/donut-manager && PORT=3000 PUBLIC_IP=3.27.220.144 bash scripts/systemd-install.sh
+
+7. ON VPS: Retrieve admin credentials and verify the service.
+
+cat ~/donut-manager/data/dashboard-password
+openssl x509 -in ~/donut-manager/data/tls-cert.pem -noout -fingerprint -sha256
+sudo systemctl is-active donut-manager
+sudo systemctl is-enabled donut-manager
+sudo journalctl -u donut-manager -n 40 --no-pager
+
+Username: admin. Keep the generated password private. Add accounts through
+Microsoft device sign-in on the dashboard and start permitted bots. Test one
+account first. If both service checks succeed and your dashboard and bots are
+working, exit SSH and close Termux. The VPS must remain running. systemd
+restarts the manager after process failures and reboots; individual bot
+sessions must be started again after the manager restarts. No 24/7 uptime
+guarantee and no bypass of server rules. No VPN changes are required.
+
+8. ON VPS: Daily commands.
+
+sudo systemctl restart donut-manager
+sudo systemctl stop donut-manager
+sudo systemctl start donut-manager
+sudo systemctl status donut-manager --no-pager
+sudo journalctl -u donut-manager -f
+
+For diagnostics (private):
+cd ~/donut-manager
+export PATH="$PWD/.runtime/node/bin:$PATH"
+npm ls mineflayer minecraft-protocol
+node --test
+tail -n 50 data/diagnostics.jsonl
+
+Do not share raw account data, tokens, private keys or diagnostic contents
+without reviewing/redacting. A local packet write is not TPA acceptance.
+The requested view distance and server simulation distance are separate.
+Compare actual online time and loaded columns at the same AFK position.
+
+9. Optional one-line installers from the new repository (after publishing).
+
+Ubuntu (fresh folder or matching checkout):
+sudo apt-get update && sudo apt-get install -y curl ca-certificates && curl -fsSL https://raw.githubusercontent.com/NotIND/donut-manager-v27/main/install.sh -o /tmp/donut-install.sh && DONUT_REPO=https://github.com/NotIND/donut-manager-v27.git PORT=3000 PUBLIC_IP=3.27.220.144 bash /tmp/donut-install.sh --public
+
+Termux (local HTTP, not guaranteed background operation):
+pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/NotIND/donut-manager-v27/main/install.sh -o "$HOME/donut-install.sh" && DONUT_REPO=https://github.com/NotIND/donut-manager-v27.git bash "$HOME/donut-install.sh"
+
+Windows PowerShell (local HTTP):
+$env:DONUT_REPO='https://github.com/NotIND/donut-manager-v27.git'; $s=Join-Path $env:TEMP 'donut-install.ps1'; Invoke-WebRequest -ErrorAction Stop 'https://raw.githubusercontent.com/NotIND/donut-manager-v27/main/install.ps1' -OutFile $s; Get-Content $s; if ((Read-Host 'Run reviewed installer? Type YES') -eq 'YES') { Unblock-File -Path $s; powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $s }
+
+Stop existing managers before running installers. If the existing checkout
+points to the previous repository, back it up/rename it before using the new
+repository URL. Review downloaded scripts before execution. Termux and Windows
+local dashboard URL: http://127.0.0.1:3000.
+
+10. Future updates (same new repository, after publishing changes).
+
+cd ~/donut-manager && sudo systemctl stop donut-manager && git pull --ff-only && sudo systemctl start donut-manager
+
+If Git pull fails, inspect it and restart the old manager as appropriate.
+Do not delete private data just to update source. If you need rollback, stop
+and disable the new service, rename the new folder privately and restore your
+previous backup folder to ~/donut-manager. Inspect and re-enable its service.
+
+TEST LIMITATION
+46 automated tests passed; they include simulated clients and a synthetic
+protocol patch test, not live Minecraft connections. Dependency installation,
+actual TPA, farm production and 24/7 operation on the target VPS are unverified.
+
+TEXTURED VIEWER: open Player view on an online bot. The first use downloads the official version-matched client assets to private data/viewer-assets/. Ensure outbound HTTPS to piston-meta.mojang.com and piston-data.mojang.com is available. Never upload this cache to GitHub. Viewer range is independent of simulation distance. If WebGL is disabled, the viewer uses the CPU fallback; use a WebGL-capable browser for better performance. The viewer is read-only; some entity and model visuals are approximate.
+
+BEDROCK CHECK (separate VPS terminal after startup)
+cd ~/donut-manager && export PATH="$PWD/.runtime/node/bin:$PATH" && node scripts/check-bedrock.js
+
+If missing: node scripts/install-bedrock.js
+Then rerun check-bedrock.js. Bedrock requires Node 24+, correct version and
+outbound UDP. Java continues if Bedrock setup fails. Select Bedrock on Add
+account, save correct server/version, sign in and test one permitted bot.
+Bedrock is experimental: no full physics/sneak, proxy or player viewer.
+Live authentication, installation, packet encoding and server sessions
+were not verified in the build environment.

@@ -1,0 +1,9 @@
+/data/
+/backups/
+/.runtime/
+/node_modules/
+.env
+*.pem
+*.key
+*.ovpn
+*.log
